@@ -15,6 +15,8 @@ struct Options {
     int mode, frame, top;
 };
 
+std::string prompt_valid_file(const std::string& label);
+
 Options prompt_options();
 
 void print_runtime(double ms);

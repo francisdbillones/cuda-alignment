@@ -1,6 +1,8 @@
 #include "cli.h"
 
+#include <fstream>
 #include <iostream>
+#include <sys/stat.h>
 
 #include "codon.cuh"
 #include "fasta.h"
@@ -9,11 +11,42 @@ using std::cout;
 using std::endl;
 using std::string;
 
+static bool file_exists(const string& filepath) {
+    struct stat buffer;
+    return (stat(filepath.c_str(), &buffer) == 0);
+}
+
 static string prompt_file(const char* msg) {
-    string file_name;
-    cout << msg << endl << "--> ";
-    std::cin >> file_name;
-    return file_name;
+    while (true) {
+        string file_name;
+        cout << msg << endl << "--> ";
+        if (!(std::cin >> file_name)) {
+            std::cerr << "Invalid input stream." << endl;
+            exit(EXIT_FAILURE);
+        }
+
+        string name = file_name;
+        if (name.ends_with(".fasta"))
+            name.resize(name.size() - 6);
+        const string full_path = string(CUDA_ALIGNMENT_DATA_DIR "/") + name + ".fasta";
+
+        if (!file_exists(full_path)) {
+            cout << "Error: File '" << full_path << "' (or '" << file_name
+                 << "') does not exist. Please try again." << endl
+                 << endl;
+            continue;
+        }
+
+        std::ifstream file(full_path, std::ios::binary | std::ios::ate);
+        if (!file.is_open() || file.tellg() == 0) {
+            cout << "Error: File '" << full_path << "' is empty or unreadable. Please try again."
+                 << endl
+                 << endl;
+            continue;
+        }
+
+        return name;
+    }
 }
 
 static int prompt_choice(const string& msg, int a, int b) {
@@ -33,11 +66,23 @@ Options prompt_options() {
         const string f = prompt_file("Input file name for protein(exclude .fasta/.fastq):");
         o.prots = read_fasta_sequences(f);
         o.prot_ids = read_fasta_ids(f);
+        if (o.prots.empty() || o.prot_ids.empty()) {
+            cout << "Error: Could not parse any protein sequences from the file. Please try again."
+                 << endl
+                 << endl;
+        }
     } while (o.prots.empty() || o.prot_ids.empty());
+
     do {
-        o.dnas =
-            read_fasta_sequences(prompt_file("Input file name for DNA (exclude .fasta/.fastq):"));
+        const string f = prompt_file("Input file name for DNA (exclude .fasta/.fastq):");
+        o.dnas = read_fasta_sequences(f);
+        if (o.dnas.empty()) {
+            cout << "Error: Could not parse any DNA sequences from the file. Please try again."
+                 << endl
+                 << endl;
+        }
     } while (o.dnas.empty());
+
     o.mode = prompt_choice("Choose mode [0 - Sequential] [1 - CUDA]:", 0, 1);
     o.frame = prompt_choice("Choose frame count [3 - 3 Frame] [6 - 6 Frame]:", 3, 6);
     o.top = prompt_choice("Show Score [0 - Top 1] [1 - Top " + std::to_string(TOP_N) + "]:", 0, 1);
