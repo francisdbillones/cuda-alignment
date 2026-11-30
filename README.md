@@ -1,6 +1,8 @@
 # cuda-alignment
 
 Notebook: https://github.com/francisdbillones/cuda-alignment/blob/main/notebook.ipynb
+
+
 Final video: https://youtu.be/FuVXVOV9niw
 
 ## Final Report
