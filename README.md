@@ -24,7 +24,7 @@ We used AI for writing of testing scripts, as well as to find CUDA documentation
 
 ### Program Output
 
-TODO
+![Fruit fly, CUDA, 6 frames, top 1](docs/program-output.png)
 
 #### Table
 
