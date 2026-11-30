@@ -11,7 +11,8 @@ struct Hit {
     bool reverse = false;
 };
 
-std::vector<Hit> align_all_cuda(const std::string& dna, const std::vector<std::string>& prots,
-                                size_t num_prots, int strands, double& elapsed_ms);
+std::vector<Hit> align_all_cuda(const std::vector<std::string>& dnas,
+                                const std::vector<std::string>& prots, size_t num_prots,
+                                int strands, double& elapsed_ms);
 
 #endif // WARP_ALIGN_CUH

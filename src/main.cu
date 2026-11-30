@@ -134,15 +134,18 @@ vector<Hit> score_all_cpu(const string& dna, const vector<string>& prots, size_t
     return hits;
 }
 
-vector<Hit> score_all_cuda(const string& dna, const vector<string>& prots, size_t num_prots,
-                           int frame, double& elapsed_ms) {
+vector<vector<Hit>> score_all_cuda(const vector<string>& dnas, const vector<string>& prots,
+                                   size_t num_prots, int frame, double& elapsed_ms) {
     const int strands = frame == 6 ? 2 : 1;
-    const vector<Hit> raw = align_all_cuda(dna, prots, num_prots, strands, elapsed_ms);
-    vector<Hit> hits(num_prots);
-    for (size_t p = 0; p < num_prots; p++) {
-        hits[p] = raw[p * strands];
-        if (strands == 2)
-            hits[p] = better_strand(hits[p], raw[p * strands + 1]);
+    const vector<Hit> raw = align_all_cuda(dnas, prots, num_prots, strands, elapsed_ms);
+    vector<vector<Hit>> hits(dnas.size(), vector<Hit>(num_prots));
+    for (size_t d = 0; d < dnas.size(); d++) {
+        for (size_t p = 0; p < num_prots; p++) {
+            const size_t base = (d * num_prots + p) * strands;
+            hits[d][p] = raw[base];
+            if (strands == 2)
+                hits[d][p] = better_strand(hits[d][p], raw[base + 1]);
+        }
     }
     return hits;
 }
@@ -164,11 +167,14 @@ int main() {
     if (const char* path = std::getenv("HITS_DUMP"))
         hits_dump.open(path);
 
+    vector<vector<Hit>> cuda_hits;
+    if (opt.mode == 1)
+        cuda_hits = score_all_cuda(opt.dnas, opt.prots, num_prots, opt.frame, total_r);
+
     for (int index_dna = 0; index_dna < opt.dnas.size(); index_dna++) {
-        const vector<Hit> hits =
-            opt.mode == 0
-                ? score_all_cpu(opt.dnas[index_dna], opt.prots, num_prots, opt.frame, total_r)
-                : score_all_cuda(opt.dnas[index_dna], opt.prots, num_prots, opt.frame, total_r);
+        const vector<Hit> hits = opt.mode == 0 ? score_all_cpu(opt.dnas[index_dna], opt.prots,
+                                                               num_prots, opt.frame, total_r)
+                                               : cuda_hits[index_dna];
         print_runtime(total_r);
 
         if (hits_dump.is_open())

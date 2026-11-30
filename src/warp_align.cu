@@ -22,7 +22,9 @@ constexpr unsigned FULL = 0xffffffffu;
 
 struct Tasks {
     const std::int8_t* blosum;
-    const std::int8_t* codon[2];
+    const std::int8_t* codons;
+    const int* codon_off;
+    const int* n;
     const std::int8_t* prots;
     const int* off;
     const int* len;
@@ -30,7 +32,7 @@ struct Tasks {
     int* next;
     int num_tasks;
     int strands;
-    int N;
+    int reads;
 };
 
 __device__ __forceinline__ bool better(int s, int i, int j, const Hit& b) {
@@ -55,7 +57,6 @@ __global__ void __launch_bounds__(BLOCK) align_kernel(const Tasks t) {
 
     const int lane = threadIdx.x & 31;
     const int i0 = lane * R;
-    const int N = t.N;
 
     for (;;) {
         int task = 0;
@@ -65,8 +66,11 @@ __global__ void __launch_bounds__(BLOCK) align_kernel(const Tasks t) {
         if (task >= t.num_tasks)
             break;
 
-        const int slot = task / t.strands;
-        const std::int8_t* codon = task % t.strands ? t.codon[1] : t.codon[0];
+        const int strand = task % t.strands;
+        const int read = task / t.strands % t.reads;
+        const int slot = task / t.strands / t.reads;
+        const std::int8_t* codon = t.codons + t.codon_off[read * t.strands + strand];
+        const int N = t.n[read];
         const std::int8_t* prot = t.prots + t.off[slot];
         const int M = t.len[slot] + 1;
 
@@ -170,10 +174,11 @@ template <typename T> T* upload(const std::vector<T>& v) {
 
 } // namespace
 
-std::vector<Hit> align_all_cuda(const std::string& dna, const std::vector<std::string>& prots,
-                                size_t num_prots, int strands, double& elapsed_ms) {
-    const int N = static_cast<int>(dna.size());
-    const int num_tasks = static_cast<int>(num_prots) * strands;
+std::vector<Hit> align_all_cuda(const std::vector<std::string>& dnas,
+                                const std::vector<std::string>& prots, size_t num_prots,
+                                int strands, double& elapsed_ms) {
+    const int reads = static_cast<int>(dnas.size());
+    const int num_tasks = static_cast<int>(num_prots) * reads * strands;
     std::vector<Hit> hits(num_tasks);
     if (num_tasks == 0)
         return hits;
@@ -192,6 +197,17 @@ std::vector<Hit> align_all_cuda(const std::string& dna, const std::vector<std::s
         std::transform(p.begin(), p.end(), std::back_inserter(seq), aa_index);
     }
 
+    std::vector<std::int8_t> codons;
+    std::vector<int> codon_off, n;
+    for (const std::string& dna : dnas) {
+        n.push_back(static_cast<int>(dna.size()));
+        for (int s = 0; s < strands; s++) {
+            codon_off.push_back(static_cast<int>(codons.size()));
+            const std::vector<std::int8_t> c = encode_codons(s ? reverse_complement(dna) : dna);
+            codons.insert(codons.end(), c.begin(), c.end());
+        }
+    }
+
     std::vector<std::int8_t> blosum(AA * AA);
     for (int a = 0; a < AA; a++)
         for (int b = 0; b < AA; b++)
@@ -207,14 +223,15 @@ std::vector<Hit> align_all_cuda(const std::string& dna, const std::vector<std::s
 
     Tasks t{};
     t.blosum = upload(blosum);
-    t.codon[0] = upload(encode_codons(dna));
-    t.codon[1] = strands == 2 ? upload(encode_codons(reverse_complement(dna))) : t.codon[0];
+    t.codons = upload(codons);
+    t.codon_off = upload(codon_off);
+    t.n = upload(n);
     t.prots = upload(seq);
     t.off = upload(off);
     t.len = upload(len);
     t.num_tasks = num_tasks;
     t.strands = strands;
-    t.N = N;
+    t.reads = reads;
     checkCudaErrors(cudaMalloc(&t.out, num_tasks * sizeof(Hit)));
     checkCudaErrors(cudaMalloc(&t.next, sizeof(int)));
     checkCudaErrors(cudaMemset(t.next, 0, sizeof(int)));
@@ -229,13 +246,15 @@ std::vector<Hit> align_all_cuda(const std::string& dna, const std::vector<std::s
     std::vector<Hit> sorted(num_tasks);
     checkCudaErrors(
         cudaMemcpy(sorted.data(), t.out, num_tasks * sizeof(Hit), cudaMemcpyDeviceToHost));
-    for (int task = 0; task < num_tasks; task++)
-        hits[order[task / strands] * strands + task % strands] = sorted[task];
+    for (int task = 0; task < num_tasks; task++) {
+        const int s = task % strands, r = task / strands % reads, k = task / strands / reads;
+        hits[(r * num_prots + order[k]) * strands + s] = sorted[task];
+    }
 
     checkCudaErrors(cudaFree(const_cast<std::int8_t*>(t.blosum)));
-    checkCudaErrors(cudaFree(const_cast<std::int8_t*>(t.codon[0])));
-    if (strands == 2)
-        checkCudaErrors(cudaFree(const_cast<std::int8_t*>(t.codon[1])));
+    checkCudaErrors(cudaFree(const_cast<std::int8_t*>(t.codons)));
+    checkCudaErrors(cudaFree(const_cast<int*>(t.codon_off)));
+    checkCudaErrors(cudaFree(const_cast<int*>(t.n)));
     checkCudaErrors(cudaFree(const_cast<std::int8_t*>(t.prots)));
     checkCudaErrors(cudaFree(const_cast<int*>(t.off)));
     checkCudaErrors(cudaFree(const_cast<int*>(t.len)));
