@@ -14,13 +14,13 @@ We used AI for writing of testing scripts, as well as to find CUDA documentation
 
 ### Benchmark Setup
 
-| | |
-| :--- | :--- |
-| Machine | Google Colab |
-| OS | Linux |
-| CPU | Intel Xeon @ 2.00GHz, 2 vCPU |
-| GPU | NVIDIA Tesla T4 |
-| # of runs | 30 |
+|           |                              |
+| :-------- | :--------------------------- |
+| Machine   | Google Colab                 |
+| OS        | Linux                        |
+| CPU       | Intel Xeon @ 2.00GHz, 2 vCPU |
+| GPU       | NVIDIA Tesla T4              |
+| # of runs | 30                           |
 
 ### Program Output
 
@@ -30,23 +30,23 @@ We used AI for writing of testing scripts, as well as to find CUDA documentation
 
 Kernel time per run, summed over both reads (30 runs each).
 
-| Version | Frames | Mean | Median | SD | Min | Max | Speedup (median) |
-| :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Tiled kernel | 3 | 8,989.33 ms | 8,987.78 ms | 8.74 ms | 8,975.61 ms | 9,010.37 ms | 1x |
-| Tiled kernel | 6 | 9,069.69 ms | 9,068.81 ms | 8.70 ms | 9,052.17 ms | 9,088.86 ms | 1x |
-| Warp-per-protein | 3 | 22.15 ms | 20.84 ms | 2.56 ms | 19.83 ms | 28.40 ms | 431x |
-| Warp-per-protein | 6 | 23.48 ms | 23.61 ms | 0.53 ms | 22.65 ms | 24.26 ms | 384x |
+| Version          | Frames |        Mean |      Median |      SD |         Min |         Max | Speedup (median) |
+| :--------------- | :----: | ----------: | ----------: | ------: | ----------: | ----------: | ---------------: |
+| Tiled kernel     |   3   | 8,989.33 ms | 8,987.78 ms | 8.74 ms | 8,975.61 ms | 9,010.37 ms |               1x |
+| Tiled kernel     |   6   | 9,069.69 ms | 9,068.81 ms | 8.70 ms | 9,052.17 ms | 9,088.86 ms |               1x |
+| Warp-per-protein |   3   |    22.15 ms |    20.84 ms | 2.56 ms |    19.83 ms |    28.40 ms |             431x |
+| Warp-per-protein |   6   |    23.48 ms |    23.61 ms | 0.53 ms |    22.65 ms |    24.26 ms |             384x |
 
-| Metric (fruit fly, 6 frames) | Tiled kernel | Warp-per-protein |
-| :--- | ---: | ---: |
-| Kernel launches per run | 408,852 | 1 |
-| Host-to-device copied | 38,647.8 MB | 2.7 MB |
-| Device-to-host copied | 6,440.4 MB | 0.26 MB |
-| Grid x block | 5 x 1024 | 320 x 128 |
-| Registers per thread | 48 | 59 |
-| Achieved occupancy | 92.35% | 97.59% |
-| SM throughput | 5.92% | 66.14% |
-| Active lanes per warp instruction (of 32) | 8.12 | 24.10 |
+| Metric (fruit fly, 6 frames)              | Tiled kernel | Warp-per-protein |
+| :---------------------------------------- | -----------: | ---------------: |
+| Kernel launches per run                   |      408,852 |                1 |
+| Host-to-device copied                     |  38,647.8 MB |           2.7 MB |
+| Device-to-host copied                     |   6,440.4 MB |          0.26 MB |
+| Grid x block                              |     5 x 1024 |        320 x 128 |
+| Registers per thread                      |           48 |               59 |
+| Achieved occupancy                        |       92.35% |           97.59% |
+| SM throughput                             |        5.92% |           66.14% |
+| Active lanes per warp instruction (of 32) |         8.12 |            24.10 |
 
 ### Methodology, AHA moments
 
@@ -82,6 +82,7 @@ by 1 column, so Lane 31 starts 31 "timesteps" after Lane 0. It looks like:
 ##### 4. Dependencies and inter-lane communication
 
 Each cell (i, j) in the DP depends on:
+
 1. (i - 3, j - 1) - exact match
 2. (i - 2, j - 1), (i - 4, j - 1) - frameshift
 3. (i - 3, j) - deletion
@@ -145,7 +146,6 @@ To be more specific, our kernel only supports DNA reads of up to 160 nucleotides
 32 lanes in a warp. However, this is not a fundamental limitation. We hypothesize that it would be relatively easy to extend
 the DNA read length by having multiple warps.
 
-
 #### Testing methodology
 
 ##### 1. Correctness: golden outputs
@@ -156,22 +156,22 @@ We check two kinds of goldens:
 
 - **Program output**: the full printed output (protein IDs, scores, positions and the alignments
   themselves).
-- **Per-protein hits**: setting the `HITS_DUMP` environment variable makes the program write 
-`read protein score i j reverse` for every protein, not just the top 5
+- **Per-protein hits**: setting the `HITS_DUMP` environment variable makes the program write
+  `read protein score i j reverse` for every protein, not just the top 5
 
 The second check exists because the first one only shows the top 5, so the kernel could
 get the score of any other protein wrong and still pass as long as the ranking didn't change.
 
 ##### 2. Tie-breaking
 
-In the tiled kenrel, when two cells tie for the best score, `best_cell()` keeps the first one it finds in row-major order. 
+In the tiled kenrel, when two cells tie for the best score, `best_cell()` keeps the first one it finds in row-major order.
 Our kernel visits cells in a staggered order across lanes, so it's a different traversal order, which could lead to different
 "best cell"s. We made the kernel compare `(score, i, j)` explicitly, so that we could have the same row-major behavior.
 
 ##### 3. Running on the T4
 
-None of us have a local NVIDIA GPU, so testing and benchmarking was done on a Colab T4. We automated it via the 
-`scripts/colab-goldens.sh` script, which packs the source, tests and datasets, starts a T4 session, builds there, 
+None of us have a local NVIDIA GPU, so testing and benchmarking was done on a Colab T4. We automated it via the
+`scripts/colab-goldens.sh` script, which packs the source, tests and datasets, starts a T4 session, builds there,
 runs the selected tests (goldens, hit dump, benchmark, or profiling), streams the log back, and downloads regenerated goldens if requested.
 This let us conveniently run tests after every change.
 
@@ -190,21 +190,26 @@ This let us conveniently run tests after every change.
 #### AHA Moments
 
 ##### 1. How you structure a problem is very important
+
 The kernel does the exact same DP as the original, we just changed what gets parallelized. The original authors paralleized inside one alignment, which only ever has about 5 tiles of work available at a time for a 150 nt read. We parallelized across proteins, which has thousands. That single change brought our SM throughput from 5.92% to 66.14%, active lanes per warp instruction from 8.1 to 24.1, and kernel time from 9 seconds to 20.84 ms for 3 frames, a 431x speedup.
 
 The same thing showed up on a smaller scale with task ordering. Shortest-first leaves the longest proteins for last, with only a few warps working through them while the rest of the GPU sits idle. Changing it to longest-first does not change the result at all, just how the hardware is used.
 
 ##### 2. High occupancy is not perfect
+
 The tiled kernel had 92.35% occupancy which is a lot higher than what we expected. However, its
 SM throughput was 5.92%. That means that most of the time they were idle or running with only ~8
 of their 32 lanes active. Just because the warps were resident on the SMs does not mean they were doing any useful work.
 
 ##### 3. Recomputing can be cheaper than storing
+
 The original kernel tracked all the matrices for every protein and copied them back to the host, but only the top 5 hits were ever used. Since we want to align against thousands of proteins at once, it's better to minimize the state (thereby reducing memory pressure) and recompute the full traceback later. Device-to-host traffic went from 6,440.4 MB to 0.26 MB.
 
 ### Conclusion
 
-TODO
+We built on top of Zhang's six-frame DP by following the exact same algorithm, but only changing how the work is split up. Instead of parallelizing within alignments, we parallelize across alignments. We checked the outputs against the outputs from the original code, both the printed output and the per-protein hits, to verify that they match exactly. On a T4, kernel time dropped from about 9 s to about 21-24ms, a 431x speedup for 3 frames and 384x for 6 frames.
+
+The biggest gains came from making sure the GPU had enough work, not copying redundant data, and reducing the number of kernel launches. The main limitation, however, is that our kernel only handles DNA reads of up to 160 nt. Supporting longer reads by giving each task several warps should be the next step.
 
 ### Mid Milestone Update
 
@@ -237,9 +242,11 @@ We pointed out just these bugs because they meant that our code output is now no
 https://youtu.be/7j1b1YhDKds
 
 ### Proposal
+
 https://github.com/francisdbillones/cuda-alignment/blob/main/proposal.pdf
 
 #### Short Video Pitch
+
 https://youtu.be/tV8orLYLfi4
 
 ### Building
