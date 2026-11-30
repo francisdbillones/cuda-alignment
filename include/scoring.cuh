@@ -5,8 +5,6 @@
 #include <cstdint>
 #include <string>
 
-#include <cuda_runtime.h>
-
 #include "mats.cuh"
 
 inline constexpr int gep = 2;   // extend penalty
@@ -27,11 +25,5 @@ enum Trace : std::int8_t {
 void scoring_init(const std::string& input_seq, const std::string& ref_seq, HostMats& m);
 
 void scoring_cpu(const std::string& input_seq, const std::string& ref_seq, HostMats& m);
-
-__global__ void scoring_cuda(const char* __restrict__ codon_aa, const char* __restrict__ ref_seq,
-                             DeviceMats m, unsigned int currDiag, unsigned int submatrixSide,
-                             unsigned int currDiagFirstSubY);
-
-void upload_blosum62_tables();
 
 #endif // SCORING_CUH

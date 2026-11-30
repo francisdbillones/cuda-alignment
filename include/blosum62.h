@@ -39,4 +39,12 @@ inline constexpr std::array<int, 128> prot_to_idx = [] {
     return map;
 }();
 
+inline int place(const char a) {
+    return (a >= 0 && a < 128) ? prot_to_idx[static_cast<unsigned char>(a)] : prot_to_idx['X'];
+}
+
+inline int score(const char a, const char b) {
+    return blosum62mat[place(a)][place(b)];
+}
+
 #endif // BLOSUM62_H

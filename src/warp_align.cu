@@ -150,8 +150,7 @@ __global__ void __launch_bounds__(BLOCK) align_kernel(const Tasks t) {
 }
 
 std::int8_t aa_index(char c) {
-    const auto u = static_cast<unsigned char>(c);
-    return static_cast<std::int8_t>(u < 128 ? prot_to_idx[u] : prot_to_idx['X']);
+    return static_cast<std::int8_t>(place(c));
 }
 
 std::vector<std::int8_t> encode_codons(const std::string& dna) {

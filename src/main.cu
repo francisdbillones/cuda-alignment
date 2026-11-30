@@ -8,16 +8,12 @@
 #include <algorithm>
 #include <array>
 #include <cuda_runtime.h>
-#include <device_launch_parameters.h>
-#include <memory>
-#include <optional>
 
 #include "blosum62.h"
 #include "cli.h"
 #include "codon.cuh"
 #include "cuda_check.cuh"
 #include "fasta.h"
-#include "gputimer.h"
 #include "mats.cuh"
 #include "scoring.cuh"
 #include "warp_align.cuh"
@@ -155,8 +151,6 @@ int main() {
     int device;
     checkCudaErrors(cudaGetDevice(&device));
     checkCudaErrors(cudaSetDevice(device));
-
-    upload_blosum62_tables();
 
     const Options opt = prompt_options();
     double total_r = 0.0;

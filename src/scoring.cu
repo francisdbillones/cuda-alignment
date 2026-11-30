@@ -1,29 +1,7 @@
 #include "scoring.cuh"
 
-#ifdef __INTELLISENSE__
-#define __CUDACC__
-#endif // __INTELLISENSE__
-#include <cooperative_groups.h>
-#ifdef __INTELLISENSE__
-#undef __CUDACC__
-#endif // __INTELLISENSE__
-
-#include "blosum62_device.cuh"
+#include "blosum62.h"
 #include "codon.cuh"
-#include "cuda_check.cuh"
-
-namespace cg = cooperative_groups;
-
-__constant__ int c_gep = 2;   // extend penalty
-__constant__ int c_gop = 3;   // opening penalty
-__constant__ int c_shift = 4; // shift penalty
-
-void upload_blosum62_tables() {
-    checkCudaErrors(cudaMemcpyToSymbol(d_blosum62mat, blosum62mat, sizeof(blosum62mat), 0,
-                                       cudaMemcpyHostToDevice));
-    checkCudaErrors(cudaMemcpyToSymbol(d_prot_to_idx, prot_to_idx.data(), sizeof(prot_to_idx), 0,
-                                       cudaMemcpyHostToDevice));
-}
 
 void scoring_init(const std::string& input_seq, const std::string& ref_seq, HostMats& m) {
     const size_t N = m.N, M = m.M;
@@ -192,93 +170,5 @@ void scoring_cpu(const std::string& input_seq, const std::string& ref_seq, HostM
                 t_sc_mat[i * M + j] = infn;
             }
         }
-    }
-}
-
-__global__ void scoring_cuda(const char* __restrict__ codon_aa, const char* __restrict__ ref_seq,
-                             DeviceMats m, unsigned int currDiag, unsigned int submatrixSide,
-                             unsigned int currDiagFirstSubY) {
-    int* __restrict__ const u_sc_mat = m.sc;
-    int* __restrict__ const u_ins_mat = m.ins;
-    int* __restrict__ const u_del_mat = m.del;
-    int* __restrict__ const u_t_sc_mat = m.t_sc;
-    int* __restrict__ const u_t_ins_mat = m.t_ins;
-    int* __restrict__ const u_t_del_mat = m.t_del;
-    const unsigned int N = m.N, M = m.M;
-    const cg::thread_block block = cg::this_thread_block();
-
-    const unsigned int diagBlockIdx = blockIdx.x;
-
-    const unsigned int submatrixStartY = currDiagFirstSubY + diagBlockIdx;
-    const unsigned int submatrixStartX = currDiag - submatrixStartY;
-
-    const int i = static_cast<int>(submatrixStartY * blockDim.y + threadIdx.y);
-    const int j = static_cast<int>(submatrixStartX * blockDim.x + threadIdx.x);
-
-    int insert = 0;
-    int del = 0;
-    int xscore = 0;
-    int sc_1 = 0, sc_2 = 0, sc_3 = 0;
-    int scoring = 0;
-    char prot_seq;
-
-    if (i < 4 || i >= N || j < 1 || j >= M) {
-        // cg::sync(block);
-        return;
-    }
-
-    for (unsigned int sub_diag_in_tile = 0; sub_diag_in_tile < 2 * submatrixSide - 1;
-         ++sub_diag_in_tile) {
-        if (((i - (submatrixStartY * blockDim.y)) + (j - (submatrixStartX * blockDim.x))) ==
-            sub_diag_in_tile) {
-            if (i == N - 1) {
-                u_ins_mat[i * M + j] = infn;
-                u_sc_mat[i * M + j] = 0;
-                u_t_sc_mat[i * M + j] = infn;
-            } else {
-                prot_seq = codon_aa[i];
-                scoring = score(prot_seq, ref_seq[j - 1]);
-                insert = u_ins_mat[i * M + (j - 1)] - c_gep;
-                xscore = u_sc_mat[i * M + (j - 1)] - c_gop - c_gep;
-
-                u_ins_mat[i * M + j] = (insert > xscore) ? insert : xscore;
-                u_t_ins_mat[i * M + j] = (insert > xscore) ? 0 : 1;
-
-                del = u_del_mat[(i - 3) * M + j] - c_gep;
-                xscore = u_sc_mat[(i - 3) * M + j] - c_gop - c_gep;
-
-                u_del_mat[i * M + j] = (del > xscore) ? del : xscore;
-                u_t_del_mat[i * M + j] = (del > xscore) ? 0 : 1;
-
-                insert = u_ins_mat[i * M + j];
-                del = u_del_mat[i * M + j];
-                sc_1 = u_sc_mat[(i - 2) * M + (j - 1)] + scoring - c_shift;
-                sc_2 = u_sc_mat[(i - 3) * M + (j - 1)] + scoring;
-                sc_3 = u_sc_mat[(i - 4) * M + (j - 1)] + scoring - c_shift;
-
-                int max_current_score;
-                int trace_value;
-
-                max_current_score = (insert >= del) ? insert : del;
-                trace_value = (insert >= del) ? TRACE_INS : TRACE_DEL;
-
-                if (sc_2 > max_current_score) {
-                    max_current_score = sc_2;
-                    trace_value = TRACE_MATCH;
-                }
-                if (sc_1 > max_current_score) {
-                    max_current_score = sc_1;
-                    trace_value = TRACE_SHIFT_2;
-                }
-                if (sc_3 > max_current_score) {
-                    max_current_score = sc_3;
-                    trace_value = TRACE_SHIFT_4;
-                }
-
-                u_sc_mat[i * M + j] = (max_current_score < 0) ? 0 : max_current_score;
-                u_t_sc_mat[i * M + j] = trace_value;
-            }
-        }
-        cg::sync(block);
     }
 }
