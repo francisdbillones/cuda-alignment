@@ -14,11 +14,6 @@
 
 namespace cg = cooperative_groups;
 
-constexpr int gep = 2;   // extend penalty
-constexpr int gop = 3;   // opening penalty
-constexpr int shift = 4; // shift penalty
-constexpr int infn = -999;
-
 __constant__ int c_gep = 2;   // extend penalty
 __constant__ int c_gop = 3;   // opening penalty
 __constant__ int c_shift = 4; // shift penalty
@@ -227,60 +222,63 @@ __global__ void scoring_cuda(const char* __restrict__ codon_aa, const char* __re
     int scoring = 0;
     char prot_seq;
 
-    if (i >= 4 && i < N && j >= 1 && j < M) {
-        for (unsigned int sub_diag_in_tile = 0; sub_diag_in_tile < 2 * submatrixSide - 1;
-             ++sub_diag_in_tile) {
-            if (((i - (submatrixStartY * blockDim.y)) + (j - (submatrixStartX * blockDim.x))) ==
-                sub_diag_in_tile) {
-                if (i == N - 1) {
-                    u_ins_mat[i * M + j] = infn;
-                    u_sc_mat[i * M + j] = 0;
-                    u_t_sc_mat[i * M + j] = infn;
-                } else {
-                    prot_seq = codon_aa[i];
-                    scoring = score(prot_seq, ref_seq[j - 1]);
-                    insert = u_ins_mat[i * M + (j - 1)] - c_gep;
-                    xscore = u_sc_mat[i * M + (j - 1)] - c_gop - c_gep;
+    if (i < 4 || i >= N || j < 1 || j >= M) {
+        // cg::sync(block);
+        return;
+    }
 
-                    u_ins_mat[i * M + j] = (insert > xscore) ? insert : xscore;
-                    u_t_ins_mat[i * M + j] = (insert > xscore) ? 0 : 1;
+    for (unsigned int sub_diag_in_tile = 0; sub_diag_in_tile < 2 * submatrixSide - 1;
+         ++sub_diag_in_tile) {
+        if (((i - (submatrixStartY * blockDim.y)) + (j - (submatrixStartX * blockDim.x))) ==
+            sub_diag_in_tile) {
+            if (i == N - 1) {
+                u_ins_mat[i * M + j] = infn;
+                u_sc_mat[i * M + j] = 0;
+                u_t_sc_mat[i * M + j] = infn;
+            } else {
+                prot_seq = codon_aa[i];
+                scoring = score(prot_seq, ref_seq[j - 1]);
+                insert = u_ins_mat[i * M + (j - 1)] - c_gep;
+                xscore = u_sc_mat[i * M + (j - 1)] - c_gop - c_gep;
 
-                    del = u_del_mat[(i - 3) * M + j] - c_gep;
-                    xscore = u_sc_mat[(i - 3) * M + j] - c_gop - c_gep;
+                u_ins_mat[i * M + j] = (insert > xscore) ? insert : xscore;
+                u_t_ins_mat[i * M + j] = (insert > xscore) ? 0 : 1;
 
-                    u_del_mat[i * M + j] = (del > xscore) ? del : xscore;
-                    u_t_del_mat[i * M + j] = (del > xscore) ? 0 : 1;
+                del = u_del_mat[(i - 3) * M + j] - c_gep;
+                xscore = u_sc_mat[(i - 3) * M + j] - c_gop - c_gep;
 
-                    insert = u_ins_mat[i * M + j];
-                    del = u_del_mat[i * M + j];
-                    sc_1 = u_sc_mat[(i - 2) * M + (j - 1)] + scoring - c_shift;
-                    sc_2 = u_sc_mat[(i - 3) * M + (j - 1)] + scoring;
-                    sc_3 = u_sc_mat[(i - 4) * M + (j - 1)] + scoring - c_shift;
+                u_del_mat[i * M + j] = (del > xscore) ? del : xscore;
+                u_t_del_mat[i * M + j] = (del > xscore) ? 0 : 1;
 
-                    int max_current_score;
-                    int trace_value;
+                insert = u_ins_mat[i * M + j];
+                del = u_del_mat[i * M + j];
+                sc_1 = u_sc_mat[(i - 2) * M + (j - 1)] + scoring - c_shift;
+                sc_2 = u_sc_mat[(i - 3) * M + (j - 1)] + scoring;
+                sc_3 = u_sc_mat[(i - 4) * M + (j - 1)] + scoring - c_shift;
 
-                    max_current_score = (insert >= del) ? insert : del;
-                    trace_value = (insert >= del) ? TRACE_INS : TRACE_DEL;
+                int max_current_score;
+                int trace_value;
 
-                    if (sc_2 > max_current_score) {
-                        max_current_score = sc_2;
-                        trace_value = TRACE_MATCH;
-                    }
-                    if (sc_1 > max_current_score) {
-                        max_current_score = sc_1;
-                        trace_value = TRACE_SHIFT_2;
-                    }
-                    if (sc_3 > max_current_score) {
-                        max_current_score = sc_3;
-                        trace_value = TRACE_SHIFT_4;
-                    }
+                max_current_score = (insert >= del) ? insert : del;
+                trace_value = (insert >= del) ? TRACE_INS : TRACE_DEL;
 
-                    u_sc_mat[i * M + j] = (max_current_score < 0) ? 0 : max_current_score;
-                    u_t_sc_mat[i * M + j] = trace_value;
+                if (sc_2 > max_current_score) {
+                    max_current_score = sc_2;
+                    trace_value = TRACE_MATCH;
                 }
+                if (sc_1 > max_current_score) {
+                    max_current_score = sc_1;
+                    trace_value = TRACE_SHIFT_2;
+                }
+                if (sc_3 > max_current_score) {
+                    max_current_score = sc_3;
+                    trace_value = TRACE_SHIFT_4;
+                }
+
+                u_sc_mat[i * M + j] = (max_current_score < 0) ? 0 : max_current_score;
+                u_t_sc_mat[i * M + j] = trace_value;
             }
-            cg::sync(block);
         }
+        cg::sync(block);
     }
 }

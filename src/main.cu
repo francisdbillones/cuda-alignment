@@ -20,15 +20,10 @@
 #include "gputimer.h"
 #include "mats.cuh"
 #include "scoring.cuh"
+#include "warp_align.cuh"
 
 using std::string;
 using std::vector;
-
-struct Hit {
-    int score = 0;
-    int i = 0, j = 0;
-    bool reverse = false;
-};
 
 struct Ranked {
     int score = 0;
@@ -145,86 +140,14 @@ vector<Hit> score_all_cpu(const string& dna, const vector<string>& prots, size_t
 
 vector<Hit> score_all_cuda(const string& dna, const vector<string>& prots, size_t num_prots,
                            int frame, double& elapsed_ms) {
-    const string rev = reverse_complement(dna);
-    const size_t N = dna.length();
+    const int strands = frame == 6 ? 2 : 1;
+    const vector<Hit> raw = align_all_cuda(dna, prots, num_prots, strands, elapsed_ms);
     vector<Hit> hits(num_prots);
-
-    char *d_codon_aa, *d_codon_aa_r;
-    checkCudaErrors(cudaMalloc(&d_codon_aa, N));
-    checkCudaErrors(cudaMalloc(&d_codon_aa_r, N));
-    checkCudaErrors(cudaMemcpy(d_codon_aa, translate_each_position(dna.data(), N).data(), N,
-                               cudaMemcpyHostToDevice));
-    checkCudaErrors(cudaMemcpy(d_codon_aa_r, translate_each_position(rev.data(), N).data(), N,
-                               cudaMemcpyHostToDevice));
-
-    cudaStream_t stream1, stream2;
-    checkCudaErrors(cudaStreamCreate(&stream1));
-    checkCudaErrors(cudaStreamCreate(&stream2));
-    GpuTimer timer;
-
     for (size_t p = 0; p < num_prots; p++) {
-        string prot = prots[p];
-        const size_t M = prot.length() + 1;
-        const size_t n = N * M;
-
-        HostMats h(N, M);
-        scoring_init(dna, prot, h);
-        std::unique_ptr<HostMats> h_r;
-        if (frame == 6) {
-            h_r = std::make_unique<HostMats>(N, M);
-            scoring_init(rev, prot, *h_r);
-        }
-
-        char* d_protein_sequence;
-        checkCudaErrors(cudaMalloc(&d_protein_sequence, M));
-        checkCudaErrors(cudaMemcpy(d_protein_sequence, prot.data(), M, cudaMemcpyHostToDevice));
-        const DeviceMats d(h);
-        std::optional<DeviceMats> d_r;
-        if (frame == 6)
-            d_r.emplace(*h_r);
-
-        const dim3 blockDimMain(32, 32);
-        const unsigned int submatrixSide = blockDimMain.y;
-        const unsigned int numSubmatrixRows = ((unsigned int)N + submatrixSide - 1) / submatrixSide;
-        const unsigned int numSubmatrixCols = ((unsigned int)M + submatrixSide - 1) / submatrixSide;
-
-        timer.Start();
-        for (unsigned int diag = 0; diag < numSubmatrixRows + numSubmatrixCols - 1; ++diag) {
-            const unsigned int first_sub_y_curr_diag =
-                std::max(0, (int)diag - (int)(numSubmatrixCols - 1));
-            const unsigned int last_sub_y_curr_diag =
-                std::min((int)diag, (int)numSubmatrixRows - 1);
-            const dim3 currGridDim(last_sub_y_curr_diag - first_sub_y_curr_diag + 1, 1);
-
-            scoring_cuda<<<currGridDim, blockDimMain, 0, stream1>>>(
-                d_codon_aa, d_protein_sequence, d, diag, submatrixSide, first_sub_y_curr_diag);
-            if (d_r)
-                scoring_cuda<<<currGridDim, blockDimMain, 0, stream2>>>(
-                    d_codon_aa_r, d_protein_sequence, *d_r, diag, submatrixSide,
-                    first_sub_y_curr_diag);
-        }
-        checkCudaErrors(cudaStreamSynchronize(stream1));
-        checkCudaErrors(cudaStreamSynchronize(stream2));
-        timer.Stop();
-        elapsed_ms += timer.Elapsed();
-
-        checkCudaErrors(cudaMemcpy(h.sc.get(), d.sc, n * sizeof(int), cudaMemcpyDeviceToHost));
-        hits[p] = best_cell(h.sc.get(), N, M);
-        if (d_r) {
-            checkCudaErrors(
-                cudaMemcpy(h_r->sc.get(), d_r->sc, n * sizeof(int), cudaMemcpyDeviceToHost));
-            hits[p] = better_strand(hits[p], best_cell(h_r->sc.get(), N, M));
-        }
-        d.free();
-        if (d_r)
-            d_r->free();
-        checkCudaErrors(cudaFree(d_protein_sequence));
+        hits[p] = raw[p * strands];
+        if (strands == 2)
+            hits[p] = better_strand(hits[p], raw[p * strands + 1]);
     }
-
-    checkCudaErrors(cudaStreamDestroy(stream1));
-    checkCudaErrors(cudaStreamDestroy(stream2));
-    checkCudaErrors(cudaFree(d_codon_aa));
-    checkCudaErrors(cudaFree(d_codon_aa_r));
     return hits;
 }
 

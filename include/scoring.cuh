@@ -9,6 +9,11 @@
 
 #include "mats.cuh"
 
+inline constexpr int gep = 2;   // extend penalty
+inline constexpr int gop = 3;   // opening penalty
+inline constexpr int shift = 4; // shift penalty
+inline constexpr int infn = -999;
+
 enum Trace : std::int8_t {
     TRACE_INS = -2,
     TRACE_DEL = -1,
